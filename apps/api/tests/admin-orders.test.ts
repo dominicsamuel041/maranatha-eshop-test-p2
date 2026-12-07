@@ -184,7 +184,7 @@ describe("POST /api/admin/orders/:id/cancel", () => {
 });
 
 describe("GET /api/admin/orders", () => {
-  test("list includes email/phone, filter by status", async () => {
+  test("list includes email/phone, ISO timestamps, filter by status", async () => {
     const app = buildApp({ pool, env });
     const [products] = await pool.query<ProductRow[]>("SELECT id, stock FROM products LIMIT 1");
     await insertOrder(products[0]!.id, 1, "Kaos Test", 85000);
@@ -194,13 +194,100 @@ describe("GET /api/admin/orders", () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      items: { customerEmail: string; customerPhone: string; status: string }[];
+      items: {
+        customerEmail: string;
+        customerPhone: string;
+        status: string;
+        createdAt: string;
+        paidAt: string | null;
+      }[];
     };
     expect(body.items.length).toBeGreaterThan(0);
     for (const o of body.items) {
       expect(o.status).toBe("pending");
       expect(typeof o.customerEmail).toBe("string");
       expect(typeof o.customerPhone).toBe("string");
+      expect(new Date(o.createdAt).toISOString()).toBe(o.createdAt);
+      expect(o.paidAt).toBeNull();
     }
+  });
+
+  test("list status=paid returns paidAt as ISO string", async () => {
+    const app = buildApp({ pool, env });
+    const [products] = await pool.query<ProductRow[]>("SELECT id, stock FROM products LIMIT 1");
+    const orderId = await insertOrder(products[0]!.id, 1, "Kaos Paid", 85000);
+    await app.request(`/api/admin/orders/${orderId}/approve`, {
+      method: "POST",
+      headers: { cookie },
+    });
+
+    const res = await app.request("/api/admin/orders?status=paid", {
+      headers: { cookie },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      items: { id: number; status: string; createdAt: string; paidAt: string | null }[];
+    };
+    const found = body.items.find((o) => o.id === orderId);
+    expect(found).toBeDefined();
+    expect(found!.status).toBe("paid");
+    expect(new Date(found!.createdAt).toISOString()).toBe(found!.createdAt);
+    expect(typeof found!.paidAt).toBe("string");
+    expect(new Date(found!.paidAt!).toISOString()).toBe(found!.paidAt!);
+  });
+});
+
+describe("GET /api/admin/orders/:id", () => {
+  test("returns detail with PII, items, and ISO createdAt/paidAt", async () => {
+    const app = buildApp({ pool, env });
+    const [products] = await pool.query<ProductRow[]>("SELECT id, stock FROM products LIMIT 1");
+    const orderId = await insertOrder(products[0]!.id, 2, "Kaos Detail", 85000);
+
+    const pendingRes = await app.request(`/api/admin/orders/${orderId}`, {
+      headers: { cookie },
+    });
+    expect(pendingRes.status).toBe(200);
+    const pendingBody = (await pendingRes.json()) as {
+      id: number;
+      status: string;
+      customerEmail: string;
+      customerPhone: string;
+      items: { productName: string; qty: number; unitPrice: number; lineTotal: number }[];
+      createdAt: string;
+      paidAt: string | null;
+    };
+    expect(pendingBody.id).toBe(orderId);
+    expect(pendingBody.status).toBe("pending");
+    expect(pendingBody.customerEmail).toBe("budi@x.co");
+    expect(pendingBody.customerPhone).toBe("08123");
+    expect(pendingBody.items.length).toBe(1);
+    expect(new Date(pendingBody.createdAt).toISOString()).toBe(pendingBody.createdAt);
+    expect(pendingBody.paidAt).toBeNull();
+
+    const approveRes = await app.request(`/api/admin/orders/${orderId}/approve`, {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(approveRes.status).toBe(200);
+
+    const paidRes = await app.request(`/api/admin/orders/${orderId}`, {
+      headers: { cookie },
+    });
+    expect(paidRes.status).toBe(200);
+    const paidBody = (await paidRes.json()) as { status: string; createdAt: string; paidAt: string | null };
+    expect(paidBody.status).toBe("paid");
+    expect(new Date(paidBody.createdAt).toISOString()).toBe(paidBody.createdAt);
+    expect(typeof paidBody.paidAt).toBe("string");
+    expect(new Date(paidBody.paidAt!).toISOString()).toBe(paidBody.paidAt!);
+  });
+
+  test("unknown order id -> 404 NOT_FOUND", async () => {
+    const app = buildApp({ pool, env });
+    const res = await app.request("/api/admin/orders/99999", {
+      headers: { cookie },
+    });
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("NOT_FOUND");
   });
 });

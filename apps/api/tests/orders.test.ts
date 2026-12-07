@@ -3,6 +3,7 @@ import type { Pool } from "mysql2/promise";
 import { createPool } from "mysql2/promise";
 import { setupTestDb, getTestPool, teardownTestDb, resetToSeed } from "./setup";
 import { buildApp } from "../src/app";
+import { adminToken, ADMIN_COOKIE } from "../src/lib/auth";
 import { memberToken, MEMBER_COOKIE } from "../src/lib/member-session";
 import type { Env } from "../src/env";
 
@@ -79,6 +80,8 @@ describe("POST /api/orders", () => {
       shippingFee: number;
       total: number;
       items: { productName: string; unitPrice: number; qty: number; lineTotal: number }[];
+      createdAt: string;
+      paidAt: string | null;
       payment: { bankName: string; accountNumber: string; accountHolder: string };
       customerEmail?: string;
       customerPhone?: string;
@@ -88,6 +91,8 @@ describe("POST /api/orders", () => {
     expect(order.shippingFee).toBe(env.shippingFlatFee);
     expect(order.total).toBe(expectedSubtotal + env.shippingFlatFee);
     expect(order.status).toBe("pending");
+    expect(new Date(order.createdAt).toISOString()).toBe(order.createdAt);
+    expect(order.paidAt).toBeNull();
     expect(order.items).toEqual([
       { productName: a.name, unitPrice: a.price, qty: 2, lineTotal: a.price * 2 },
       { productName: b.name, unitPrice: b.price, qty: 1, lineTotal: b.price * 1 },
@@ -100,6 +105,114 @@ describe("POST /api/orders", () => {
     // data sensitif tidak bocor di endpoint publik
     expect(order.customerEmail).toBeUndefined();
     expect(order.customerPhone).toBeUndefined();
+  });
+
+  test("guest order saves memberId as null and paidAt becomes ISO string after approve", async () => {
+    const app = buildApp({ pool, env });
+    const products = await getProducts();
+    const res = await app.request("/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...validCustomer,
+        items: [{ productId: products[0]!.id, qty: 1 }],
+      }),
+    });
+    expect(res.status).toBe(201);
+    const { code } = (await res.json()) as { code: string };
+
+    const [rows] = await pool.query<{ id: number; member_id: number | null }[]>(
+      "SELECT id, member_id FROM orders WHERE code = ?",
+      [code]
+    );
+    expect(rows.length).toBe(1);
+    expect(rows[0]!.member_id).toBeNull();
+
+    const approveRes = await app.request(`/api/admin/orders/${rows[0]!.id}/approve`, {
+      method: "POST",
+      headers: { cookie: `${ADMIN_COOKIE}=${adminToken(env.adminSessionSecret)}` },
+    });
+    expect(approveRes.status).toBe(200);
+
+    const lookup = await app.request(`/api/orders/${code}`);
+    expect(lookup.status).toBe(200);
+    const order = (await lookup.json()) as { status: string; createdAt: string; paidAt: string | null };
+    expect(order.status).toBe("paid");
+    expect(new Date(order.createdAt).toISOString()).toBe(order.createdAt);
+    expect(typeof order.paidAt).toBe("string");
+    expect(new Date(order.paidAt!).toISOString()).toBe(order.paidAt!);
+  });
+
+  test("order code collision (ER_DUP_ENTRY) retries and succeeds", async () => {
+    const collideCode = "ORD-COLLIDE1";
+    const retryCode = "ORD-RETRY222";
+    await pool.query(
+      "INSERT INTO orders (code, customer_name, customer_email, customer_phone, shipping_address, subtotal, shipping_fee, total, status) VALUES (?, 'Existing', 'ex@test.dev', '081234', 'Jl. Existing No. 1', 10000, 15000, 25000, 'pending')",
+      [collideCode]
+    );
+
+    try {
+      const products = await getProducts();
+      const sequence = [collideCode, collideCode, retryCode];
+      let calls = 0;
+      const app = buildApp({
+        pool,
+        env,
+        generateOrderCode: () => sequence[calls++] ?? retryCode,
+      });
+
+      const res = await app.request("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...validCustomer,
+          items: [{ productId: products[0]!.id, qty: 1 }],
+        }),
+      });
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { code: string };
+      expect(body.code).toBe(retryCode);
+      expect(calls).toBe(3);
+
+      const lookup = await app.request(`/api/orders/${retryCode}`);
+      expect(lookup.status).toBe(200);
+    } finally {
+      await pool.query("DELETE FROM orders WHERE code IN (?, ?)", [collideCode, retryCode]);
+    }
+  });
+
+  test("order code collision exhausting 3 attempts returns 500", async () => {
+    const collideCode = "ORD-COLLIDE2";
+    await pool.query(
+      "INSERT INTO orders (code, customer_name, customer_email, customer_phone, shipping_address, subtotal, shipping_fee, total, status) VALUES (?, 'Existing', 'ex@test.dev', '081234', 'Jl. Existing No. 1', 10000, 15000, 25000, 'pending')",
+      [collideCode]
+    );
+
+    try {
+      const products = await getProducts();
+      let calls = 0;
+      const app = buildApp({
+        pool,
+        env,
+        generateOrderCode: () => {
+          calls++;
+          return collideCode;
+        },
+      });
+
+      const res = await app.request("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...validCustomer,
+          items: [{ productId: products[0]!.id, qty: 1 }],
+        }),
+      });
+      expect(res.status).toBe(500);
+      expect(calls).toBe(3);
+    } finally {
+      await pool.query("DELETE FROM orders WHERE code = ?", [collideCode]);
+    }
   });
 
   test("member session links order to member", async () => {
@@ -190,6 +303,59 @@ describe("POST /api/orders", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("VALIDATION");
+  });
+
+  test("qty 99 is accepted when stock is sufficient", async () => {
+    const app = buildApp({ pool, env });
+    const products = await getProducts();
+    const p = products[0]!;
+    await pool.query("UPDATE products SET stock = 100 WHERE id = ?", [p.id]);
+    try {
+      const res = await app.request("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...validCustomer,
+          items: [{ productId: p.id, qty: 99 }],
+        }),
+      });
+      expect(res.status).toBe(201);
+      const { code } = (await res.json()) as { code: string };
+      const lookup = await app.request(`/api/orders/${code}`);
+      expect(lookup.status).toBe(200);
+      const order = (await lookup.json()) as { subtotal: number; items: { qty: number; lineTotal: number }[] };
+      expect(order.items[0]!.qty).toBe(99);
+      expect(order.subtotal).toBe(p.price * 99);
+    } finally {
+      await pool.query("UPDATE products SET stock = ? WHERE id = ?", [p.stock, p.id]);
+    }
+  });
+
+  test("qty 100, qty <= 0, and non-positive productId -> 400 VALIDATION", async () => {
+    const app = buildApp({ pool, env });
+    const products = await getProducts();
+    const validId = products[0]!.id;
+    const invalidCases = [
+      { productId: validId, qty: 100 },
+      { productId: validId, qty: 0 },
+      { productId: validId, qty: -1 },
+      { productId: 0, qty: 1 },
+      { productId: -5, qty: 1 },
+    ];
+
+    for (const item of invalidCases) {
+      const res = await app.request("/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...validCustomer,
+          items: [item],
+        }),
+      });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string };
+      expect(body.error).toBe("VALIDATION");
+    }
   });
 
   test("unknown code -> 404", async () => {

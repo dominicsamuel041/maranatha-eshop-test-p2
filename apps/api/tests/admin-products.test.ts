@@ -148,9 +148,129 @@ describe("admin products CRUD", () => {
     });
     expect(res404.status).toBe(404);
   });
+
+  test("update product fields reflect in public list & detail; archive hides and reactivate restores", async () => {
+    const app = buildApp({ pool, env, uploads: createS3Presigner(env) });
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const created = (await (
+      await app.request("/api/admin/products", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({
+          name: `Produk Awal ${suffix}`,
+          description: "deskripsi awal",
+          price: 50000,
+          stock: 10,
+          imageUrl: "https://images.unsplash.com/photo-1?w=800",
+        }),
+      })
+    ).json()) as { id: number };
+    const id = created.id;
+
+    // update nilai produk
+    const updatedName = `Produk Baru ${suffix}`;
+    const updatedDesc = "deskripsi baru setelah update";
+    const updatedImage = "https://images.unsplash.com/photo-2?w=800";
+    const patchRes = await app.request(`/api/admin/products/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({
+        name: updatedName,
+        description: updatedDesc,
+        price: 95000,
+        stock: 25,
+        imageUrl: updatedImage,
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    const publicList = (await (await app.request("/api/products")).json()) as {
+      items: {
+        id: number;
+        name: string;
+        description: string;
+        price: number;
+        stock: number;
+        imageUrl: string;
+        isActive: boolean;
+      }[];
+    };
+    const foundInPublic = publicList.items.find((p) => p.id === id);
+    expect(foundInPublic).toEqual({
+      id,
+      name: updatedName,
+      description: updatedDesc,
+      price: 95000,
+      stock: 25,
+      imageUrl: updatedImage,
+      isActive: true,
+    });
+
+    const detailRes = await app.request(`/api/products/${id}`);
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as typeof foundInPublic;
+    expect(detail).toEqual(foundInPublic);
+
+    // arsip -> hilang dari publik (list & detail), tetap ada di admin
+    const archiveRes = await app.request(`/api/admin/products/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ isActive: false }),
+    });
+    expect(archiveRes.status).toBe(200);
+
+    const publicAfterArchive = (await (await app.request("/api/products")).json()) as {
+      items: { id: number }[];
+    };
+    expect(publicAfterArchive.items.some((p) => p.id === id)).toBe(false);
+    expect((await app.request(`/api/products/${id}`)).status).toBe(404);
+
+    const adminAfterArchive = (await (
+      await app.request("/api/admin/products", { headers: { cookie } })
+    ).json()) as { items: { id: number; isActive: boolean }[] };
+    const foundInAdmin = adminAfterArchive.items.find((p) => p.id === id);
+    expect(foundInAdmin?.isActive).toBe(false);
+
+    // aktifkan kembali -> tampil lagi di publik
+    const restoreRes = await app.request(`/api/admin/products/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ isActive: true }),
+    });
+    expect(restoreRes.status).toBe(200);
+    const publicAfterRestore = (await (await app.request("/api/products")).json()) as {
+      items: { id: number }[];
+    };
+    expect(publicAfterRestore.items.some((p) => p.id === id)).toBe(true);
+    expect((await app.request(`/api/products/${id}`)).status).toBe(200);
+  });
+
+  test("patch with invalid field -> 400 VALIDATION", async () => {
+    const app = buildApp({ pool, env, uploads: createS3Presigner(env) });
+    const res = await app.request("/api/admin/products/1", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ price: -100 }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("VALIDATION");
+  });
 });
 
 describe("POST /api/admin/uploads/presign", () => {
+  test("rejects missing filename or contentType with 400 VALIDATION", async () => {
+    const app = buildApp({ pool, env, uploads: createS3Presigner(env) });
+    const res = await app.request("/api/admin/uploads/presign", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ filename: "kaos.png" }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("VALIDATION");
+  });
+
   test("rejects non-whitelisted content type", async () => {
     const app = buildApp({ pool, env, uploads: createS3Presigner(env) });
     const res = await app.request("/api/admin/uploads/presign", {
