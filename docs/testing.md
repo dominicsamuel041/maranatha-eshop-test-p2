@@ -131,9 +131,15 @@ bunx playwright test --headed
 > - `API_INTERNAL_URL` (default `http://localhost:8787`) dipakai SSR SvelteKit.
 > - `ADMIN_PASSWORD` (default `admin123` di `.env.example` dan di `e2e/checkout-admin.spec.ts`) harus cocok antara `.env` API dan proses Playwright jika diubah.
 
-### D. Typecheck Web & Smoke Test
+### D. Typecheck & Smoke Test
 
-- **Typecheck SvelteKit (`svelte-check`):**
+- **Typecheck API (`tsc --noEmit`):**
+
+```bash
+bun run typecheck
+```
+
+- **Typecheck Web (`svelte-check`):**
 
 ```bash
 bun run check --filter web

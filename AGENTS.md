@@ -14,11 +14,12 @@ bun run db:migrate && bun run db:seed              # from repo root
 bun run dev                                        # api :8787 + web :5173 (Vite proxies /api)
 cd apps/api && bun test                            # preferred; see Testing & QA
 bun run build                                      # build all workspaces (shared has none)
-bun run check --filter web                         # svelte-check — the repo's only typecheck
+bun run typecheck                                  # tsc --noEmit in apps/api
+bun run check --filter web                         # svelte-check for apps/web
 scripts/smoke.sh http://localhost:5173             # E2E: order → admin approve → paid
 ```
 
-There is no root lint script and no tsc emit step — Bun executes TS directly; API/shared code is typechecked only by editors/IDE (both extend `tsconfig.base.json`: strict + `noUncheckedIndexedAccess`). Only `apps/web` has a `check` script (`svelte-check`).
+There is no root lint script and no tsc emit step — Bun executes TS directly; typechecking is via `bun run typecheck` (`apps/api`, extending `tsconfig.base.json`: strict + `noUncheckedIndexedAccess`) and `bun run check --filter web` (`svelte-check`).
 
 ## Architecture & Data Flow
 
@@ -93,7 +94,7 @@ browser ──/api/*──▶ SvelteKit (Vite dev proxy or hooks.server.ts rever
 - **Bun is the required runtime** (`engines.bun >=1.1`), for dev, tests, and Docker (`oven/bun:1`); SvelteKit uses adapter-bun (SSR server `apps/web/build/index.js`).
 - **Single package manager**: Bun only; keep `bun.lock` committed (Docker installs use `--frozen-lockfile`).
 - `apps/web/.npmrc` has `engine-strict=true`. Dockerfiles copy `package.json` files + `bun.lock` before installing, then copy sources — preserve that layer order.
-- No CI config in repo; verification is local tests + `scripts/smoke.sh`.
+- CI runs via `.github/workflows/ci.yml` (`api`: typecheck + svelte-check + `bun test`). Local verification also supports `scripts/smoke.sh`.
 
 ## Testing & QA
 
@@ -102,4 +103,4 @@ browser ──/api/*──▶ SvelteKit (Vite dev proxy or hooks.server.ts rever
 - Full test map, error contract, and troubleshooting: see [docs/testing.md](docs/testing.md).
 - Tests hit **real MySQL** (`mysql-test` container, DSN hardcoded `mysql://root:root@localhost:3308/maranatha_test` in `tests/setup.ts`): full migrations + seed on `beforeAll`, `resetToSeed()` (`DELETE` + re-seed) between state-sensitive cases. No coverage tooling.
 - Pattern: `buildApp({...}).request(path, init)` — add new API tests this way, asserting exact `{ error: "CODE" }` bodies and cookie behavior.
-- Run `bun run check --filter web` (svelte-check) after touching web code; no equivalent exists for API — rely on editor diagnostics or `tsc --noEmit -p apps/api` if needed.
+- Run `bun run typecheck` (`apps/api`) and `bun run check --filter web` (`svelte-check`) after touching code.
