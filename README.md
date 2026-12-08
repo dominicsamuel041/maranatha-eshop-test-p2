@@ -65,11 +65,12 @@ docs/            Spesifikasi desain & rencana implementasi
 ```
 
 Panduan detail untuk kontributor ada di [AGENTS.md](AGENTS.md).
+Panduan lengkap testing (unit, integration, E2E Playwright) ada di [docs/testing.md](docs/testing.md).
 Daftar tugas latihan (testing & CI/CD) ada di [TASK_FOR_YOU.md](TASK_FOR_YOU.md).
 
-## Menjalankan Test API
+## Menjalankan Test
 
-Test butuh database MySQL kedua (port `3308`), sudah disiapkan di docker-compose:
+Lihat panduan lengkapnya di [docs/testing.md](docs/testing.md). Secara singkat, test API butuh database MySQL kedua (port `3308`):
 
 ```bash
 docker compose up -d mysql-test

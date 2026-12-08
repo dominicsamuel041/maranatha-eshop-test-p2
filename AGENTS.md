@@ -58,7 +58,8 @@ browser ──/api/*──▶ SvelteKit (Vite dev proxy or hooks.server.ts rever
 | `apps/api/src/routes/` | Hono route modules: `products.ts`, `orders.ts`, `member-auth.ts`, `admin-auth.ts`, `admin-orders.ts`, `admin-products.ts` |
 | `apps/api/src/db/` | `schema.ts` (Drizzle tables: products, members, orders, order_items), `client.ts`, `migrate.ts`; migrations in `apps/api/drizzle/` |
 | `apps/api/src/lib/` | `auth.ts`, `member-session.ts` (cookies/tokens), `s3.ts` (`UploadPresigner` interface + `createS3Presigner`), `order-code.ts` (`ORD-` + 8 chars, no I/O/0/1) |
-| `apps/api/tests/` | bun:test integration tests against real MySQL on :3308 |
+| `apps/api/tests/` | bun:test unit (`tests/unit/`) & integration tests against real MySQL on :3308 |
+| `apps/web/e2e/` | Playwright E2E specs (`*.spec.ts`) against local dev stack |
 | `apps/web/src/lib/` | `api.ts` (all fetch wrappers; `admin.*` group), `stores/cart.svelte.ts`, `stores/member.svelte.ts`, `components/ProductCard.svelte` |
 | `apps/web/src/routes/` | SvelteKit routes; SSR: `/`, `/products`, `/products/[id]`, `/order/[code]`; client-only: `/cart`, `/checkout`, `/login`, `/register`, `/admin` |
 | `packages/shared/` | `src/index.ts` only |
@@ -96,7 +97,9 @@ browser ──/api/*──▶ SvelteKit (Vite dev proxy or hooks.server.ts rever
 
 ## Testing & QA
 
-- Framework: `bun:test` (`apps/api/tests/`, ~8 files); run `cd apps/api && bun test`. The root `bun run test` runs `bun test apps/api/tests` but `runMigrations()` resolves `./drizzle` from cwd, so **run tests from `apps/api`** to avoid a missing-migrations failure.
-- Tests hit **real MySQL** (`mysql-test` container, DSN hardcoded `mysql://root:root@localhost:3308/maranatha_test` in `tests/setup.ts`): full migrations + seed on `beforeAll`, `resetToSeed()` (`DELETE` + re-seed) between state-sensitive cases. No coverage tooling, no Playwright/E2E in-repo (only `scripts/smoke.sh`).
+- Framework: `bun:test` (`apps/api/tests/`, unit in `tests/unit/`, integration in `tests/`); run `cd apps/api && bun test`. The root `bun run test` runs `bun test apps/api/tests` but `runMigrations()` resolves `./drizzle` from cwd, so **run tests from `apps/api`** to avoid a missing-migrations failure.
+- Web E2E: Playwright (`apps/web/e2e/*.spec.ts`, config in `apps/web/playwright.config.ts`); run `cd apps/web && bunx playwright test`.
+- Full test map, error contract, and troubleshooting: see [docs/testing.md](docs/testing.md).
+- Tests hit **real MySQL** (`mysql-test` container, DSN hardcoded `mysql://root:root@localhost:3308/maranatha_test` in `tests/setup.ts`): full migrations + seed on `beforeAll`, `resetToSeed()` (`DELETE` + re-seed) between state-sensitive cases. No coverage tooling.
 - Pattern: `buildApp({...}).request(path, init)` — add new API tests this way, asserting exact `{ error: "CODE" }` bodies and cookie behavior.
 - Run `bun run check --filter web` (svelte-check) after touching web code; no equivalent exists for API — rely on editor diagnostics or `tsc --noEmit -p apps/api` if needed.
