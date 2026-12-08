@@ -94,7 +94,7 @@ browser ──/api/*──▶ SvelteKit (Vite dev proxy or hooks.server.ts rever
 - **Bun is the required runtime** (`engines.bun >=1.1`), for dev, tests, and Docker (`oven/bun:1`); SvelteKit uses adapter-bun (SSR server `apps/web/build/index.js`).
 - **Single package manager**: Bun only; keep `bun.lock` committed (Docker installs use `--frozen-lockfile`).
 - `apps/web/.npmrc` has `engine-strict=true`. Dockerfiles copy `package.json` files + `bun.lock` before installing, then copy sources — preserve that layer order.
-- CI runs via `.github/workflows/ci.yml` (`api`: typecheck + svelte-check + `bun test`). Local verification also supports `scripts/smoke.sh`.
+- CI runs via `.github/workflows/ci.yml` (`api`: typecheck + svelte-check + `bun test`; `e2e`: Playwright against MySQL). Local verification also supports `scripts/smoke.sh`.
 
 ## Testing & QA
 
